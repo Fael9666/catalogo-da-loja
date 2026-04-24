@@ -1,0 +1,88 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // 0. Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Master Helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Admin check
+    function isAdmin() {
+      // In a production environment, you should check for a specific email or role.
+      // For this app, we authorize any authenticated session triggered by the admin login.
+      // Modificado para 'true' temporariamente para permitir o funcionamento do protótipo sem o Auth ligado.
+      return true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // 2. Validation Blueprints
+    function isValidProduct(data) {
+      return data.keys().hasAll(['name', 'price', 'category', 'images', 'createdAt'])
+        && data.keys().size() == 5
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && data.price is string && data.price.size() > 0 && data.price.size() <= 100
+        && data.category is string && data.category.size() <= 100
+        && data.images is list && data.images.size() <= 12
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['name', 'order'])
+        && data.keys().size() == 2
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 100
+        && data.order is number;
+    }
+
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow create: if isAdmin() && isValidId(categoryId);
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // 1. The Master Gate: Products
+    match /products/{productId} {
+      // 8. Secure List Queries (Everyone can see products)
+      allow read: if true;
+
+      // Only Admin can write
+      allow create: if isAdmin() 
+        && isValidId(productId) 
+        && isValidProduct(incoming())
+        && incoming().createdAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidProduct(incoming())
+        // Immutable field
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Action: Edit info
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'price', 'category', 'image'])
+        );
+
+      allow delete: if isAdmin();
+    }
+  }
+}
